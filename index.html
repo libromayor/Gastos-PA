@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14316f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Gastos · P&A Cleaning Services</title>
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{--brand:#14316f;--brand-d:#0c2252;--brand-l:#d6f1f8;--accent:#1aa6c8;--bg:#f4f7f6;--card:#fff;--ink:#14231f;--mut:#64748b;--line:#e2e8f0;--red:#b91c1c}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--brand);color:#fff;padding:calc(env(safe-area-inset-top) + 12px) 16px 14px;display:flex;align-items:center;gap:12px}
+header img{height:46px;width:auto;border-radius:10px;background:#fff;padding:2px 6px}
+header h1{font-size:17px;margin:0;line-height:1.2}
+header small{opacity:.85;font-size:12px}
+header button{margin-left:auto;background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:8px;padding:8px 10px;font-size:13px}
+main{max-width:640px;margin:0 auto;padding:14px}
+.hidden{display:none!important}
+.card{background:var(--card);border-radius:14px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.06);margin-bottom:12px}
+.total{background:linear-gradient(135deg,var(--brand),var(--brand-d));color:#fff;border-bottom:4px solid var(--accent)}
+.total .lbl{font-size:13px;opacity:.85}
+.total .amt{font-size:36px;font-weight:700;margin:4px 0}
+.total .sub{font-size:13px;opacity:.85}
+.row{display:flex;gap:8px;align-items:center}
+select,input,textarea{width:100%;font:inherit;padding:12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+textarea{min-height:70px;resize:vertical}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
+.btn{border:0;border-radius:12px;padding:14px;font:inherit;font-weight:600;background:var(--brand);color:#fff;width:100%}
+.btn.sec{background:var(--brand-l);color:var(--brand-d)}
+.btn.del{background:#fee2e2;color:var(--red)}
+.btn:disabled{opacity:.6}
+.fab{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);width:auto;padding:14px 20px;border-radius:999px;box-shadow:0 4px 14px rgba(20,49,111,.45);z-index:5}
+.item{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.thumb{width:52px;height:52px;border-radius:10px;background:var(--brand-l);object-fit:cover;flex:none;display:flex;align-items:center;justify-content:center;font-size:22px}
+.item .t{flex:1;min-width:0}
+.item .v{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .m{font-size:12px;color:var(--mut)}
+.item .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-style:italic}
+.item .a{font-weight:700;white-space:nowrap}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:10;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:#fff;width:100%;max-width:640px;max-height:94vh;overflow:auto;border-radius:20px 20px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px)}
+.sheet h2{margin:0 0 4px;font-size:18px}
+.preview{width:100%;max-height:300px;object-fit:contain;border-radius:10px;background:#f1f5f9;margin-top:8px}
+.err{color:var(--red);font-size:14px;margin-top:10px}
+.empty{text-align:center;color:var(--mut);padding:30px 10px}
+.center{max-width:380px;margin:12vh auto 0;padding:0 16px;text-align:center}
+.center img{width:230px;max-width:80%;height:auto}
+</style>
+</head>
+<body>
+
+<!-- LOGIN -->
+<div id="loginView" class="hidden">
+  <div class="center">
+    <img src="logo.png" alt="P&amp;A Cleaning Services">
+    <h1 style="margin:10px 0 2px;font-size:18px">Control de gastos</h1>
+    <p style="color:var(--mut);margin:0 0 18px">Clean Spaces, Happy Places</p>
+    <div class="card" style="text-align:left">
+      <label style="margin-top:0">Correo</label>
+      <input id="email" type="email" autocomplete="username" inputmode="email">
+      <label>Contraseña</label>
+      <input id="password" type="password" autocomplete="current-password">
+      <div id="loginErr" class="err"></div>
+      <button id="loginBtn" class="btn" style="margin-top:14px">Entrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="appView" class="hidden">
+  <header>
+    <img src="logo.png" alt="P&amp;A">
+    <div><h1>Gastos</h1><small id="who"></small></div>
+    <button id="logoutBtn">Salir</button>
+  </header>
+  <main>
+    <div class="card total">
+      <div class="lbl" id="totalLbl">Total gastado</div>
+      <div class="amt" id="totalAmt">$0.00</div>
+      <div class="sub" id="totalSub"></div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <select id="monthSel" aria-label="Mes"></select>
+        <select id="catSel" aria-label="Categoría"></select>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="csvBtn" class="btn sec">Descargar CSV</button>
+      </div>
+    </div>
+    <div class="card" id="listCard" style="padding:4px 16px"></div>
+    <div style="height:80px"></div>
+  </main>
+  <button id="addBtn" class="btn fab">+ Subir factura</button>
+</div>
+
+<!-- FORM -->
+<div id="formModal" class="modal hidden">
+  <div class="sheet">
+    <h2 id="formTitle">Nueva factura</h2>
+    <label>Foto o PDF de la factura (opcional)</label>
+    <input id="file" type="file" accept="image/*,application/pdf">
+    <img id="filePrev" class="preview hidden" alt="">
+    <label>Fecha</label>
+    <input id="fDate" type="date">
+    <label>Proveedor o concepto</label>
+    <input id="fVendor" type="text" placeholder="Ej. Home Depot, o: pago a ayudante">
+    <label>Monto (USD)</label>
+    <input id="fAmount" type="text" inputmode="decimal" placeholder="0.00">
+    <label>Categoría</label>
+    <select id="fCat"></select>
+    <label>Nota (opcional)</label>
+    <textarea id="fNote" placeholder="Ej. Pagué $400 en efectivo por productos y gasolina. No hay factura."></textarea>
+    <div id="formErr" class="err"></div>
+    <div class="row" style="margin-top:14px">
+      <button id="cancelBtn" class="btn sec">Cancelar</button>
+      <button id="saveBtn" class="btn">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- DETAIL -->
+<div id="detailModal" class="modal hidden">
+  <div class="sheet">
+    <h2 id="dVendor"></h2>
+    <div id="dMeta" class="m" style="color:var(--mut);font-size:14px"></div>
+    <div id="dAmt" style="font-size:30px;font-weight:700;margin:8px 0"></div>
+    <div id="dNote" style="margin-bottom:8px"></div>
+    <div id="dReceipt"></div>
+    <div class="row" style="margin-top:16px">
+      <button id="dDel" class="btn del">Eliminar</button>
+      <button id="dEdit" class="btn sec">Editar</button>
+    </div>
+    <button id="dClose" class="btn" style="margin-top:8px">Cerrar</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// ====== CONFIGURACIÓN: pega aquí los datos de tu proyecto de Supabase ======
+const CONFIG = {
+  SUPABASE_URL: 'https://cavbrceqokdhmsyqnnky.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_kDNjsr9oUeq7K-d-4VmWHQ_AScPEB9T'
+};
+// ==========================================================================
+
+const CATEGORIES = ['Productos de limpieza','Equipos y herramientas','Gasolina y transporte','Uniformes y protección','Publicidad y redes','Licencias y permisos','Software y dominio','Banco y comisiones','Otros'];
+const $ = id => document.getElementById(id);
+const money = n => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n||0);
+const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const todayStr = () => { const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
+const monthKey = d => d.slice(0,7);
+const monthName = k => { const [y,m]=k.split('-'); return new Date(+y,+m-1,1).toLocaleDateString('es-US',{month:'long',year:'numeric'}); };
+const fmtDate = d => { const [y,m,dd]=d.split('-'); return new Date(+y,+m-1,+dd).toLocaleDateString('es-US',{day:'numeric',month:'short',year:'numeric'}); };
+
+let sb, user, expenses = [], urls = {}, editing = null, current = null;
+
+function configured(){ return !CONFIG.SUPABASE_URL.startsWith('PEGA') && !CONFIG.SUPABASE_ANON_KEY.startsWith('PEGA'); }
+
+async function init(){
+  if(!configured()){ show('loginView'); $('loginErr').textContent='Falta pegar la URL y la anon key de Supabase en index.html.'; $('loginBtn').disabled=true; return; }
+  sb = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+  fillSelects();
+  const { data } = await sb.auth.getSession();
+  if(data.session){ user = data.session.user; await enterApp(); } else show('loginView');
+  sb.auth.onAuthStateChange((ev,session)=>{ if(ev==='SIGNED_OUT'){ user=null; show('loginView'); } });
+}
+
+function show(id){ ['loginView','appView'].forEach(v=>$(v).classList.toggle('hidden',v!==id)); }
+
+function fillSelects(){
+  $('fCat').innerHTML = CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join('');
+  $('catSel').innerHTML = '<option value="">Todas las categorías</option>' + CATEGORIES.map(c=>`<option>${esc(c)}</option>`).join('');
+}
+
+$('loginBtn').onclick = async () => {
+  $('loginErr').textContent=''; $('loginBtn').disabled=true;
+  const { data, error } = await sb.auth.signInWithPassword({ email:$('email').value.trim(), password:$('password').value });
+  $('loginBtn').disabled=false;
+  if(error){ $('loginErr').textContent='Correo o contraseña incorrectos.'; return; }
+  user = data.user; await enterApp();
+};
+$('password').addEventListener('keydown',e=>{ if(e.key==='Enter') $('loginBtn').click(); });
+$('logoutBtn').onclick = () => sb.auth.signOut();
+
+function myName(){ return (user?.user_metadata?.name) || (user?.email||'').split('@')[0]; }
+
+async function enterApp(){
+  show('appView');
+  $('who').textContent = 'Sesión: ' + myName();
+  await load();
+}
+
+async function load(){
+  $('listCard').innerHTML = '<div class="empty">Cargando…</div>';
+  const { data, error } = await sb.from('expenses').select('*').order('expense_date',{ascending:false}).order('created_at',{ascending:false});
+  if(error){ $('listCard').innerHTML = `<div class="empty">No se pudo cargar: ${esc(error.message)}</div>`; return; }
+  expenses = data || [];
+  const paths = expenses.map(e=>e.receipt_path).filter(p=>p && !p.endsWith('.pdf'));
+  urls = {};
+  if(paths.length){
+    const { data: signed } = await sb.storage.from('receipts').createSignedUrls(paths, 3600);
+    (signed||[]).forEach(s=>{ if(s.signedUrl) urls[s.path]=s.signedUrl; });
+  }
+  buildMonths();
+  render();
+}
+
+function buildMonths(){
+  const keep = $('monthSel').value;
+  const months = [...new Set(expenses.map(e=>monthKey(e.expense_date)))].sort().reverse();
+  $('monthSel').innerHTML = '<option value="">Todos los meses</option>' + months.map(m=>`<option value="${m}">${esc(monthName(m))}</option>`).join('');
+  if(months.includes(keep)) $('monthSel').value = keep;
+}
+
+function filtered(){
+  const m = $('monthSel').value, c = $('catSel').value;
+  return expenses.filter(e => (!m || monthKey(e.expense_date)===m) && (!c || e.category===c));
+}
+
+function render(){
+  const list = filtered();
+  const sum = list.reduce((s,e)=>s+Number(e.amount),0);
+  const all = expenses.reduce((s,e)=>s+Number(e.amount),0);
+  const m = $('monthSel').value;
+  $('totalLbl').textContent = m ? 'Gastado en ' + monthName(m) : 'Total gastado';
+  $('totalAmt').textContent = money(sum);
+  $('totalSub').textContent = `${list.length} factura${list.length===1?'':'s'}` + ((m || $('catSel').value) ? ` · Acumulado total: ${money(all)}` : '');
+  if(!list.length){ $('listCard').innerHTML = '<div class="empty">Aún no hay facturas aquí.<br>Toca “Subir factura”.</div>'; return; }
+  $('listCard').innerHTML = list.map(e=>{
+    const u = urls[e.receipt_path];
+    const th = u ? `<img class="thumb" src="${esc(u)}" alt="">` : `<div class="thumb">${e.receipt_path?'📄':'🧾'}</div>`;
+    return `<div class="item" data-id="${e.id}">${th}<div class="t"><div class="v">${esc(e.vendor)}</div><div class="m">${esc(fmtDate(e.expense_date))} · ${esc(e.category)}${e.created_by_name?' · '+esc(e.created_by_name):''}${e.receipt_path?'':' · Sin factura'}</div>${e.note?`<div class="m n">${esc(e.note)}</div>`:''}</div><div class="a">${money(e.amount)}</div></div>`;
+  }).join('');
+  document.querySelectorAll('.item').forEach(el=>el.onclick=()=>openDetail(el.dataset.id));
+}
+$('monthSel').onchange = render;
+$('catSel').onchange = render;
+
+// ----- Formulario -----
+let pickedFile = null;
+function openForm(e){
+  editing = e || null; pickedFile = null;
+  $('formTitle').textContent = e ? 'Editar factura' : 'Nueva factura';
+  $('fDate').value = e ? e.expense_date : todayStr();
+  $('fVendor').value = e ? e.vendor : '';
+  $('fAmount').value = e ? Number(e.amount).toFixed(2) : '';
+  $('fCat').value = e ? e.category : CATEGORIES[0];
+  $('fNote').value = e ? (e.note||'') : '';
+  $('file').value = '';
+  const u = e && urls[e.receipt_path];
+  $('filePrev').classList.toggle('hidden', !u); if(u) $('filePrev').src = u;
+  $('formErr').textContent = '';
+  $('formModal').classList.remove('hidden');
+}
+function closeForm(){ $('formModal').classList.add('hidden'); }
+$('addBtn').onclick = () => openForm();
+$('cancelBtn').onclick = closeForm;
+$('file').onchange = ev => {
+  pickedFile = ev.target.files[0] || null;
+  if(pickedFile && pickedFile.type.startsWith('image/')){ $('filePrev').src = URL.createObjectURL(pickedFile); $('filePrev').classList.remove('hidden'); }
+  else $('filePrev').classList.add('hidden');
+};
+
+async function compress(file){
+  try{
+    const bmp = await createImageBitmap(file);
+    const s = Math.min(1, 1600/Math.max(bmp.width,bmp.height));
+    const c = document.createElement('canvas'); c.width=Math.round(bmp.width*s); c.height=Math.round(bmp.height*s);
+    c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+    const blob = await new Promise(r=>c.toBlob(r,'image/jpeg',0.82));
+    return blob ? { blob, ext:'jpg', type:'image/jpeg' } : null;
+  }catch(_){ return null; }
+}
+
+$('saveBtn').onclick = async () => {
+  const err = $('formErr'); err.textContent='';
+  const vendor = $('fVendor').value.trim();
+  const amount = parseFloat($('fAmount').value.replace(/[$,\s]/g,''));
+  if(!vendor){ err.textContent='Escribe el proveedor o el concepto del gasto.'; return; }
+  if(!isFinite(amount) || amount<0){ err.textContent='Escribe un monto válido en dólares.'; return; }
+  $('saveBtn').disabled = true; $('saveBtn').textContent='Guardando…';
+  try{
+    let path = editing ? editing.receipt_path : null;
+    if(pickedFile){
+      let up;
+      if(pickedFile.type==='application/pdf') up = { blob:pickedFile, ext:'pdf', type:'application/pdf' };
+      else up = await compress(pickedFile) || { blob:pickedFile, ext:(pickedFile.name.split('.').pop()||'jpg').toLowerCase(), type:pickedFile.type||'image/jpeg' };
+      const newPath = `${user.id}/${Date.now()}.${up.ext}`;
+      const { error: ue } = await sb.storage.from('receipts').upload(newPath, up.blob, { contentType: up.type });
+      if(ue) throw ue;
+      if(path) await sb.storage.from('receipts').remove([path]);
+      path = newPath;
+    }
+    const row = { expense_date:$('fDate').value||todayStr(), vendor, amount:Math.round(amount*100)/100, currency:'USD', category:$('fCat').value, note:$('fNote').value.trim()||null, receipt_path:path };
+    const q = editing ? sb.from('expenses').update(row).eq('id',editing.id)
+                      : sb.from('expenses').insert({ ...row, created_by_name: myName() });
+    const { error } = await q;
+    if(error) throw error;
+    closeForm(); await load();
+  }catch(e){ err.textContent = 'No se pudo guardar: ' + (e.message||e); }
+  $('saveBtn').disabled=false; $('saveBtn').textContent='Guardar';
+};
+
+// ----- Detalle -----
+function openDetail(id){
+  current = expenses.find(e=>e.id===id); if(!current) return;
+  $('dVendor').textContent = current.vendor;
+  $('dMeta').textContent = `${fmtDate(current.expense_date)} · ${current.category}` + (current.created_by_name ? ` · Subida por ${current.created_by_name}` : '');
+  $('dAmt').textContent = money(current.amount);
+  $('dNote').style.whiteSpace='pre-wrap'; $('dNote').textContent = current.note || '';
+  const u = urls[current.receipt_path];
+  $('dReceipt').innerHTML = u ? `<a href="${esc(u)}" target="_blank" rel="noopener"><img class="preview" src="${esc(u)}" alt="Factura"></a>` : (current.receipt_path ? '' : '<div style="color:var(--mut);font-size:14px">Gasto registrado sin factura. Puedes adjuntarla después con Editar.</div>');
+  if(current.receipt_path && current.receipt_path.endsWith('.pdf')){
+    $('dReceipt').innerHTML = '<button class="btn sec" id="pdfBtn">Abrir PDF</button>';
+    $('pdfBtn').onclick = async () => {
+      const { data } = await sb.storage.from('receipts').createSignedUrl(current.receipt_path, 600);
+      if(data) window.open(data.signedUrl,'_blank');
+    };
+  }
+  $('detailModal').classList.remove('hidden');
+}
+$('dClose').onclick = () => $('detailModal').classList.add('hidden');
+$('dEdit').onclick = () => { $('detailModal').classList.add('hidden'); openForm(current); };
+$('dDel').onclick = async () => {
+  if(!confirm('¿Eliminar esta factura? No se puede deshacer.')) return;
+  if(current.receipt_path) await sb.storage.from('receipts').remove([current.receipt_path]);
+  const { error } = await sb.from('expenses').delete().eq('id',current.id);
+  if(error){ alert('No se pudo eliminar: '+error.message); return; }
+  $('detailModal').classList.add('hidden'); await load();
+};
+
+// ----- CSV -----
+$('csvBtn').onclick = () => {
+  const list = filtered();
+  const q = v => '"' + String(v ?? '').replace(/"/g,'""') + '"';
+  const lines = [['Fecha','Proveedor','Categoría','Monto USD','Nota','Subida por'].map(q).join(',')]
+    .concat(list.map(e=>[e.expense_date,e.vendor,e.category,Number(e.amount).toFixed(2),e.note,e.created_by_name].map(q).join(',')));
+  const blob = new Blob(['﻿'+lines.join('\n')],{type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'gastos-pa-cleaning.csv'; a.click();
+};
+
+init();
+</script>
+</body>
+</html>
