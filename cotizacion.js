@@ -85,6 +85,18 @@ function qtFmtDate(d, lang){
   const [y,m,dd] = d.split('-');
   return new Date(+y,+m-1,+dd).toLocaleDateString(lang==='en'?'en-US':'es-US',{day:'numeric',month:'short',year:'numeric'});
 }
+// Fecha + hora (para el momento exacto de la firma). Acepta un timestamp ISO completo.
+function qtFmtDateTime(iso, lang){
+  if(!iso) return '';
+  const d = new Date(iso);
+  if(isNaN(d.getTime())) return '';
+  return d.toLocaleString(lang==='en'?'en-US':'es-US',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
+}
+// Una firma válida es un PNG en base64 con contenido real (no el "data:," vacío
+// que produce un lienzo de tamaño cero).
+function qtValidSignature(data){
+  return typeof data === 'string' && data.indexOf('data:image/png;base64,') === 0 && data.length > 100;
+}
 function qtTotal(services){ return (services||[]).reduce((s,x)=>s+(Number(x.amount)||0),0); }
 
 // Construye el HTML de la cotización lista para pantalla/impresión.
@@ -126,14 +138,17 @@ function qtRenderDoc(q, lang, opts){
 
   const contactBits = [QUOTE_CONFIG.email, QUOTE_CONFIG.phone, QUOTE_CONFIG.instagram].filter(Boolean);
 
-  const signatureSlot = opts.signatureSlot != null ? opts.signatureSlot : (
-    q.status === 'Firmada'
-      ? `<div class="qd-sig-box"><img src="${qtEsc(q.signature_data||'')}" alt="Firma"></div><div class="qd-sig-name">${qtEsc(q.signature_name||'')}</div>`
-      : `<div class="qd-sig-line"></div>`
-  );
-  const acceptLabel = q.status === 'Firmada' && q.signed_at
-    ? `${t.acceptedBy} · ${qtFmtDate(String(q.signed_at).slice(0,10), lang)}`
-    : `${t.acceptedBy} · ${t.date}`;
+  let signatureSlot, acceptLabel;
+  if(q.status === 'Firmada'){
+    const sigImg = qtValidSignature(q.signature_data)
+      ? `<div class="qd-sig-box"><img class="qd-sig-img" src="${qtEsc(q.signature_data)}" alt="Firma" onclick="qtOpenSigLightbox(this.src)"></div>`
+      : '';
+    signatureSlot = `${sigImg}<div class="qd-sig-name">${qtEsc(q.signature_name||'')}</div>`;
+    acceptLabel = `${t.acceptedBy} · ${qtEsc(qtFmtDateTime(q.signed_at, lang))}`;
+  } else {
+    signatureSlot = `<div class="qd-sig-line"></div>`;
+    acceptLabel = `${t.acceptedBy} · ${t.date}`;
+  }
 
   return `
     <div class="qd-head">
@@ -172,44 +187,124 @@ function qtRenderDoc(q, lang, opts){
   `;
 }
 
+// Toca la firma en la vista para verla grande.
+function qtOpenSigLightbox(src){
+  let lb = document.getElementById('qtSigLightbox');
+  if(!lb){
+    lb = document.createElement('div');
+    lb.id = 'qtSigLightbox';
+    lb.className = 'qt-lightbox no-print';
+    lb.innerHTML = '<img>';
+    lb.onclick = () => lb.classList.remove('open');
+    document.body.appendChild(lb);
+  }
+  lb.querySelector('img').src = src;
+  lb.classList.add('open');
+}
+
 // ----- lienzo de firma táctil, reutilizable -----
+// Solo eventos pointer (con setPointerCapture) para que funcione igual con
+// dedo, mouse o lápiz, y sin los dobles disparos que causan problemas en
+// navegadores embebidos (como el de WhatsApp).
 function qtSignaturePad(canvas){
   const ctx = canvas.getContext('2d');
-  let drawing = false, used = false, last = null;
+  let sized = false, drawing = false, last = null, cssW = 0, cssH = 0;
+
+  canvas.style.touchAction = 'none';
+  canvas.style.userSelect = 'none';
+  canvas.style.webkitUserSelect = 'none';
+  canvas.style.webkitTouchCallout = 'none';
 
   function resize(){
-    const ratio = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width * ratio;
-    canvas.height = rect.height * ratio;
+    if(rect.width < 2 || rect.height < 2){ sized = false; return; }
+    let prevImg = null;
+    if(sized && !isEmptyPixels()){ try{ prevImg = canvas.toDataURL('image/png'); }catch(_){} }
+    const ratio = window.devicePixelRatio || 1;
+    cssW = rect.width; cssH = rect.height;
+    canvas.width = Math.round(cssW * ratio);
+    canvas.height = Math.round(cssH * ratio);
+    ctx.setTransform(1,0,0,1,0,0);
     ctx.scale(ratio, ratio);
     ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#14231f';
+    sized = true;
+    if(prevImg){
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0, cssW, cssH);
+      img.src = prevImg;
+    }
+  }
+  function isEmptyPixels(){
+    if(!sized || !canvas.width || !canvas.height) return true;
+    try{
+      const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      for(let i = 3; i < d.length; i += 4){ if(d[i] !== 0) return false; }
+      return true;
+    }catch(_){ return true; }
   }
   function pos(ev){
     const rect = canvas.getBoundingClientRect();
-    const p = ev.touches ? ev.touches[0] : ev;
-    return { x: p.clientX - rect.left, y: p.clientY - rect.top };
+    return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
   }
-  function start(ev){ ev.preventDefault(); drawing = true; used = true; last = pos(ev); }
+  function start(ev){
+    if(!sized) resize();
+    if(!sized) return;
+    ev.preventDefault();
+    try{ canvas.setPointerCapture(ev.pointerId); }catch(_){}
+    drawing = true; last = pos(ev);
+  }
   function move(ev){
     if(!drawing) return; ev.preventDefault();
     const p = pos(ev);
     ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
     last = p;
   }
-  function end(){ drawing = false; }
+  function stop(ev){
+    if(!drawing) return;
+    drawing = false;
+    try{ canvas.releasePointerCapture(ev.pointerId); }catch(_){}
+  }
 
   canvas.addEventListener('pointerdown', start);
   canvas.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', end);
-  canvas.addEventListener('touchstart', start, { passive:false });
-  canvas.addEventListener('touchmove', move, { passive:false });
-  canvas.addEventListener('touchend', end);
+  canvas.addEventListener('pointerup', stop);
+  canvas.addEventListener('pointercancel', stop);
 
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resize()) : null;
+  if(ro) ro.observe(canvas);
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', resize);
   resize();
+
   return {
-    isEmpty: () => !used,
-    clear: () => { const rect = canvas.getBoundingClientRect(); ctx.clearRect(0,0,rect.width*(window.devicePixelRatio||1),rect.height*(window.devicePixelRatio||1)); used = false; },
-    toDataURL: () => canvas.toDataURL('image/png')
+    isSized: () => sized,
+    isEmpty: isEmptyPixels,
+    clear: () => { if(sized) ctx.clearRect(0,0,cssW,cssH); },
+    // Genera la firma a partir de un texto en cursiva (plan B si no se puede dibujar).
+    drawText: (text) => {
+      if(!sized) resize();
+      if(!sized) return false;
+      ctx.clearRect(0,0,cssW,cssH);
+      ctx.fillStyle = '#14231f';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      let size = Math.floor(cssH * 0.55);
+      const maxW = cssW * 0.9;
+      do{
+        ctx.font = `italic ${size}px "Snell Roundhand","Brush Script MT","Segoe Script",cursive`;
+        if(ctx.measureText(text).width <= maxW || size <= 10) break;
+        size -= 2;
+      } while(true);
+      ctx.fillText(text, cssW/2, cssH/2, maxW);
+      return true;
+    },
+    // PNG en base64 solo si el lienzo tiene tamaño, tiene trazo real y el
+    // formato es válido; null en cualquier otro caso (para no poder enviar
+    // una firma vacía o rota).
+    toPngOrNull: () => {
+      if(!sized || isEmptyPixels()) return null;
+      let url; try{ url = canvas.toDataURL('image/png'); }catch(_){ return null; }
+      return qtValidSignature(url) ? url : null;
+    }
   };
 }

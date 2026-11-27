@@ -31,9 +31,18 @@
       <h2 style="margin-top:0;font-size:16px" id="signTitle">Firmar y aceptar esta cotización</h2>
       <label>Nombre completo</label>
       <input id="sName" type="text" placeholder="Tu nombre">
-      <label>Firma (dibuja con el dedo o el mouse)</label>
+      <label id="sigLabel">Firma (dibuja con el dedo o el mouse)</label>
       <div class="sigpad-wrap"><canvas id="sigpad"></canvas></div>
+      <div id="sigSizeErr" class="err hidden">No se pudo preparar el lienzo de firma (tamaño cero). Prueba a rotar el teléfono, recargar la página o usar "Escribir mi firma" abajo.</div>
       <button type="button" id="sigClear" class="btn sec sm" style="width:auto;margin-top:8px">Borrar firma</button>
+      <div><a href="#" id="sigTypeLink" class="sig-switch">¿No puedes dibujar? Escribe tu firma</a></div>
+      <div id="sigTypeBox" class="hidden" style="margin-top:10px">
+        <label>Escribe tu firma</label>
+        <div class="row">
+          <input id="sigTypeInput" type="text" placeholder="Tu nombre">
+          <button type="button" id="sigTypeApply" class="btn sm" style="width:auto;flex:none">Usar esta firma</button>
+        </div>
+      </div>
       <label class="row" style="align-items:flex-start;margin-top:14px">
         <input id="sAccept" type="checkbox" style="width:auto;margin-top:2px">
         <span id="acceptLabel" style="font-size:13px;color:var(--ink)">Acepto los términos de esta cotización.</span>
@@ -101,18 +110,47 @@ function setupSignBox(){
     $('signBox').classList.remove('hidden');
     $('doneBox').classList.add('hidden');
     pad = qtSignaturePad($('sigpad'));
+    checkSigSize();
+    // el lienzo puede medir 0 si la caja estaba oculta al crearlo; reintenta
+    // cuando el layout termine de asentarse.
+    requestAnimationFrame(checkSigSize);
+    setTimeout(checkSigSize, 400);
   }
 }
+function checkSigSize(){
+  if(!pad) return;
+  $('sigSizeErr').classList.toggle('hidden', pad.isSized());
+}
+$('sigTypeLink').onclick = (ev) => {
+  ev.preventDefault();
+  $('sigTypeInput').value = $('sName').value.trim();
+  $('sigTypeBox').classList.remove('hidden');
+};
+$('sigTypeApply').onclick = () => {
+  const err = $('signErr'); err.textContent = '';
+  const text = $('sigTypeInput').value.trim() || $('sName').value.trim();
+  if(!text){ err.textContent = lang==='en' ? 'Write the name for the signature.' : 'Escribe el nombre para la firma.'; return; }
+  if(!pad || !pad.drawText(text)){
+    err.textContent = lang==='en' ? 'The signature canvas is not ready. Try reloading the page.' : 'El lienzo de firma no está listo. Intenta recargar la página.';
+    return;
+  }
+  if(!$('sName').value.trim()) $('sName').value = text;
+  $('sigTypeBox').classList.add('hidden');
+};
 function updateSignLabels(){
   $('signTitle').textContent = lang==='en' ? 'Sign and accept this quote' : 'Firmar y aceptar esta cotización';
   $('acceptLabel').textContent = lang==='en' ? 'I accept the terms of this quote.' : 'Acepto los términos de esta cotización.';
   $('signBtn').textContent = lang==='en' ? 'Sign and send' : 'Firmar y enviar';
+  $('sigLabel').textContent = lang==='en' ? 'Signature (draw with your finger or mouse)' : 'Firma (dibuja con el dedo o el mouse)';
   $('sigClear').textContent = lang==='en' ? 'Clear signature' : 'Borrar firma';
+  $('sigTypeLink').textContent = lang==='en' ? "Can't draw? Write your signature" : '¿No puedes dibujar? Escribe tu firma';
+  $('sigTypeApply').textContent = lang==='en' ? 'Use this signature' : 'Usar esta firma';
+  $('sigTypeInput').placeholder = lang==='en' ? 'Your name' : 'Tu nombre';
   $('sName').placeholder = lang==='en' ? 'Your name' : 'Tu nombre';
   if(signed){
     $('doneMsg').textContent = lang==='en'
-      ? `This quote was already signed by ${quote.signature_name || ''} on ${qtFmtDate(String(quote.signed_at||'').slice(0,10), lang)}.`
-      : `Esta cotización ya fue firmada por ${quote.signature_name || ''} el ${qtFmtDate(String(quote.signed_at||'').slice(0,10), lang)}.`;
+      ? `This quote was already signed by ${quote.signature_name || ''} on ${qtFmtDateTime(quote.signed_at, lang)}.`
+      : `Esta cotización ya fue firmada por ${quote.signature_name || ''} el ${qtFmtDateTime(quote.signed_at, lang)}.`;
   }
 }
 $('sigClear').onclick = () => pad && pad.clear();
@@ -121,13 +159,16 @@ $('signBtn').onclick = async () => {
   const err = $('signErr'); err.textContent = '';
   const name = $('sName').value.trim();
   if(!name){ err.textContent = lang==='en' ? 'Write your full name.' : 'Escribe tu nombre completo.'; return; }
-  if(!pad || pad.isEmpty()){ err.textContent = lang==='en' ? 'Draw your signature above.' : 'Dibuja tu firma arriba.'; return; }
+  checkSigSize();
+  if(!pad || !pad.isSized()){ err.textContent = lang==='en' ? 'The signature canvas has no size. Reload the page and try again.' : 'El lienzo de firma tiene tamaño cero. Recarga la página e intenta de nuevo.'; return; }
+  const png = pad.toPngOrNull();
+  if(!png){ err.textContent = lang==='en' ? 'Draw your signature above, or use "Write my signature".' : 'Dibuja tu firma arriba, o usa "Escribir mi firma".'; return; }
   if(!$('sAccept').checked){ err.textContent = lang==='en' ? 'You must accept the terms.' : 'Debes aceptar los términos.'; return; }
 
   $('signBtn').disabled = true; $('signBtn').textContent = lang==='en' ? 'Sending…' : 'Enviando…';
   const token = new URLSearchParams(location.search).get('t');
   const planChoice = selectedPlanIndex != null ? quote.plans[selectedPlanIndex] : null;
-  const { data: ok, error } = await sb.rpc('sign_quote', { p_token: token, p_name: name, p_signature: pad.toDataURL(), p_plan_choice: planChoice });
+  const { data: ok, error } = await sb.rpc('sign_quote', { p_token: token, p_name: name, p_signature: png, p_plan_choice: planChoice });
   if(error || !ok){
     err.textContent = lang==='en'
       ? 'This quote could not be signed (it may already be signed). Reloading…'

@@ -89,6 +89,7 @@ returns table (
   status text,
   plan_choice jsonb,
   signature_name text,
+  signature_data text,
   signed_at timestamptz
 )
 language sql
@@ -98,7 +99,7 @@ stable
 as $$
   select q.id, q.number, q.language, q.client_name, q.client_address, q.client_phone,
          q.issue_date, q.valid_until, q.service_date, q.services, q.plans, q.total,
-         q.status, q.plan_choice, q.signature_name, q.signed_at
+         q.status, q.plan_choice, q.signature_name, q.signature_data, q.signed_at
   from public.quotes q
   where q.token = p_token;
 $$;
@@ -121,7 +122,14 @@ as $$
 declare
   affected integer;
 begin
-  if p_name is null or btrim(p_name) = '' or p_signature is null or btrim(p_signature) = '' then
+  if p_name is null or btrim(p_name) = '' then
+    return false;
+  end if;
+  -- La firma debe ser un PNG en base64 con contenido real (descarta el
+  -- "data:," vacío que produce un lienzo de tamaño cero en el navegador).
+  if p_signature is null
+     or p_signature not like 'data:image/png;base64,%'
+     or length(p_signature) < 100 then
     return false;
   end if;
 
