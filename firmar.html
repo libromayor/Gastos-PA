@@ -21,6 +21,9 @@
 </div>
 
 <div id="docView" class="hidden">
+  <div class="quote-toolbar no-print">
+    <button id="langBtn" class="btn sec sm">English</button>
+  </div>
   <div class="quote-wrap">
     <div class="quote-doc" id="quoteDoc"></div>
 
@@ -49,7 +52,7 @@
 <script src="cotizacion.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let sb, quote, pad;
+let sb, quote, pad, lang = 'es', selectedPlanIndex = null, signed = false;
 
 function showOnly(id){ ['loadingView','errorView','docView'].forEach(v=>$(v).classList.toggle('hidden', v!==id)); }
 
@@ -61,41 +64,60 @@ async function init(){
   const row = Array.isArray(data) ? data[0] : data;
   if(error || !row){ showOnly('errorView'); return; }
   quote = row;
-  renderQuote();
+  lang = quote.language === 'en' ? 'en' : 'es';
+  signed = quote.status === 'Firmada';
+  if(signed) selectedPlanIndex = qtPlanChoiceIndex(quote);
+
+  setupSignBox();
+  renderDoc();
   showOnly('docView');
 }
 
-function renderQuote(){
-  const lang = quote.language === 'en' ? 'en' : 'es';
-  const t = QT[lang];
-  const alreadySigned = quote.status === 'Firmada';
-  $('quoteDoc').innerHTML = qtRenderDoc(quote, {
-    signatureSlot: alreadySigned
-      ? `<div class="qd-sig-box"><img src="${qtEsc(quote.signature_data||'')}" alt="Firma"></div><div class="qd-sig-name">${qtEsc(quote.signature_name||'')}</div>`
-      : `<div class="qd-sig-line"></div>`
+function renderDoc(){
+  $('quoteDoc').innerHTML = qtRenderDoc(quote, lang, {
+    activeIndex: selectedPlanIndex != null ? selectedPlanIndex : -1,
+    interactivePlans: !signed
   });
-  $('signTitle').textContent = lang==='en' ? 'Sign and accept this quote' : 'Firmar y aceptar esta cotización';
-  $('acceptLabel').textContent = lang==='en' ? 'I accept the terms of this quote.' : 'Acepto los términos de esta cotización.';
-  $('signBtn').textContent = lang==='en' ? 'Sign and send' : 'Firmar y enviar';
-  $('sigClear').textContent = lang==='en' ? 'Clear signature' : 'Borrar firma';
-  $('sName').placeholder = lang==='en' ? 'Your name' : 'Tu nombre';
+  $('langBtn').textContent = lang === 'es' ? 'English' : 'Español';
+  if(!signed) wirePlanClicks();
+}
+function wirePlanClicks(){
+  document.querySelectorAll('.qd-plan-row[data-plan-index]').forEach(row => {
+    row.onclick = () => {
+      const i = +row.dataset.planIndex;
+      selectedPlanIndex = (selectedPlanIndex === i) ? null : i;
+      renderDoc();
+    };
+  });
+}
+$('langBtn').onclick = () => { lang = lang === 'es' ? 'en' : 'es'; updateSignLabels(); renderDoc(); };
 
-  if(alreadySigned){
+function setupSignBox(){
+  updateSignLabels();
+  if(signed){
     $('signBox').classList.add('hidden');
     $('doneBox').classList.remove('hidden');
-    $('doneMsg').textContent = lang==='en'
-      ? `This quote was already signed by ${quote.signature_name || ''} on ${qtFmtDate(String(quote.signed_at||'').slice(0,10), lang)}.`
-      : `Esta cotización ya fue firmada por ${quote.signature_name || ''} el ${qtFmtDate(String(quote.signed_at||'').slice(0,10), lang)}.`;
   } else {
     $('signBox').classList.remove('hidden');
     $('doneBox').classList.add('hidden');
     pad = qtSignaturePad($('sigpad'));
   }
 }
+function updateSignLabels(){
+  $('signTitle').textContent = lang==='en' ? 'Sign and accept this quote' : 'Firmar y aceptar esta cotización';
+  $('acceptLabel').textContent = lang==='en' ? 'I accept the terms of this quote.' : 'Acepto los términos de esta cotización.';
+  $('signBtn').textContent = lang==='en' ? 'Sign and send' : 'Firmar y enviar';
+  $('sigClear').textContent = lang==='en' ? 'Clear signature' : 'Borrar firma';
+  $('sName').placeholder = lang==='en' ? 'Your name' : 'Tu nombre';
+  if(signed){
+    $('doneMsg').textContent = lang==='en'
+      ? `This quote was already signed by ${quote.signature_name || ''} on ${qtFmtDate(String(quote.signed_at||'').slice(0,10), lang)}.`
+      : `Esta cotización ya fue firmada por ${quote.signature_name || ''} el ${qtFmtDate(String(quote.signed_at||'').slice(0,10), lang)}.`;
+  }
+}
 $('sigClear').onclick = () => pad && pad.clear();
 
 $('signBtn').onclick = async () => {
-  const lang = quote.language === 'en' ? 'en' : 'es';
   const err = $('signErr'); err.textContent = '';
   const name = $('sName').value.trim();
   if(!name){ err.textContent = lang==='en' ? 'Write your full name.' : 'Escribe tu nombre completo.'; return; }
@@ -104,20 +126,21 @@ $('signBtn').onclick = async () => {
 
   $('signBtn').disabled = true; $('signBtn').textContent = lang==='en' ? 'Sending…' : 'Enviando…';
   const token = new URLSearchParams(location.search).get('t');
-  const { data: ok, error } = await sb.rpc('sign_quote', { p_token: token, p_name: name, p_signature: pad.toDataURL() });
+  const planChoice = selectedPlanIndex != null ? quote.plans[selectedPlanIndex] : null;
+  const { data: ok, error } = await sb.rpc('sign_quote', { p_token: token, p_name: name, p_signature: pad.toDataURL(), p_plan_choice: planChoice });
   if(error || !ok){
     err.textContent = lang==='en'
       ? 'This quote could not be signed (it may already be signed). Reloading…'
       : 'No se pudo firmar (puede que ya esté firmada). Recargando…';
     const { data } = await sb.rpc('get_quote_by_token', { p_token: token });
     const row = Array.isArray(data) ? data[0] : data;
-    if(row){ quote = row; renderQuote(); }
+    if(row){ quote = row; signed = quote.status === 'Firmada'; if(signed) selectedPlanIndex = qtPlanChoiceIndex(quote); setupSignBox(); renderDoc(); }
     $('signBtn').disabled = false; $('signBtn').textContent = lang==='en' ? 'Sign and send' : 'Firmar y enviar';
     return;
   }
   const { data } = await sb.rpc('get_quote_by_token', { p_token: token });
   const row = Array.isArray(data) ? data[0] : data;
-  if(row){ quote = row; renderQuote(); }
+  if(row){ quote = row; signed = quote.status === 'Firmada'; if(signed) selectedPlanIndex = qtPlanChoiceIndex(quote); setupSignBox(); renderDoc(); }
 };
 
 init();

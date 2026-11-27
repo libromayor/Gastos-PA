@@ -46,11 +46,28 @@
   <button id="addBtn" class="btn fab">+ Nueva cotización</button>
 </div>
 
+<!-- SELECTOR DE MODELO -->
+<div id="templateModal" class="modal hidden">
+  <div class="sheet">
+    <h2>Nueva cotización</h2>
+    <p style="color:var(--mut);margin:4px 0 0">Elige un modelo para empezar en blanco.</p>
+    <button type="button" class="tpl-choice" id="tplOnce">
+      <b>Una sola vez</b>
+      <span>Solo servicios y total.</span>
+    </button>
+    <button type="button" class="tpl-choice" id="tplPlans">
+      <b>Con planes de mantenimiento</b>
+      <span>Servicios, total y una sección de planes (semanal, quincenal, mensual) para que pongas el precio.</span>
+    </button>
+    <button id="tplCancel" class="btn sec" style="margin-top:14px">Cancelar</button>
+  </div>
+</div>
+
 <!-- FORMULARIO -->
 <div id="formModal" class="modal hidden">
   <div class="sheet">
     <h2 id="formTitle">Nueva cotización</h2>
-    <label>Idioma de la cotización</label>
+    <label>Idioma por defecto al abrir</label>
     <select id="fLang"><option value="es">Español</option><option value="en">English</option></select>
     <label>Cliente</label>
     <input id="fClient" type="text" placeholder="Nombre del cliente">
@@ -62,14 +79,20 @@
       <div style="flex:1"><label>Fecha de emisión</label><input id="fIssue" type="date"></div>
       <div style="flex:1"><label>Válida hasta</label><input id="fValid" type="date"></div>
     </div>
-    <label>Fecha del servicio</label>
-    <input id="fServiceDate" type="text" placeholder="Por acordar">
+    <label>Fecha del servicio (vacío = "Por acordar")</label>
+    <input id="fServiceDate" type="text" placeholder="Por acordar / To be scheduled">
 
     <label style="margin-top:18px">Servicios</label>
     <div id="svcList"></div>
     <button type="button" id="addSvcBtn" class="btn sec addsvc">+ Agregar servicio</button>
 
     <div class="total-line"><span>Total</span><span id="fTotal">$0.00</span></div>
+
+    <div id="plansSection">
+      <label style="margin-top:18px">Planes de mantenimiento (opcional, no se suman al total)</label>
+      <div id="planList"></div>
+      <button type="button" id="addPlanBtn" class="btn sec addsvc">+ Agregar plan</button>
+    </div>
 
     <div id="formErr" class="err"></div>
     <div class="row" style="margin-top:14px">
@@ -83,6 +106,7 @@
 <div id="viewScreen" class="hidden" style="position:fixed;inset:0;background:var(--bg);overflow:auto;z-index:8">
   <div class="quote-toolbar no-print">
     <button id="vBack" class="btn sec sm">← Volver</button>
+    <button id="vLang" class="btn sec sm">English</button>
     <button id="vEdit" class="btn sec sm">Editar</button>
     <button id="vDup" class="btn sec sm">Duplicar</button>
     <button id="vSend" class="btn sec sm">Enviar para firmar</button>
@@ -99,7 +123,7 @@
 <script src="cotizacion.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let sb, user, quotes = [], current = null, editing = null, svcRows = [];
+let sb, user, quotes = [], current = null, editing = null, svcRows = [], planRows = [], viewLang = 'es';
 
 async function init(){
   sb = qtClient();
@@ -150,13 +174,23 @@ function render(){
   document.querySelectorAll('.item').forEach(el=>el.onclick=()=>openView(el.dataset.id));
 }
 
-// ----- Formulario -----
+// ----- Selector de modelo -----
+$('addBtn').onclick = () => $('templateModal').classList.remove('hidden');
+$('tplCancel').onclick = () => $('templateModal').classList.add('hidden');
+$('tplOnce').onclick = () => { $('templateModal').classList.add('hidden'); openForm(null, 'once'); };
+$('tplPlans').onclick = () => { $('templateModal').classList.add('hidden'); openForm(null, 'plans'); };
+
+// ----- Servicios (formulario) -----
 function svcRowHtml(i, s){
   return `<div class="svc-row" data-i="${i}">
-    <label>Servicio</label>
-    <input class="svc-name" value="${qtEsc(s.name||'')}" placeholder="Ej. Limpieza profunda">
-    <label>Descripción (opcional)</label>
-    <input class="svc-desc" value="${qtEsc(s.description||'')}" placeholder="Ej. Cocina, baños y áreas comunes">
+    <label>Nombre del servicio (español)</label>
+    <input class="svc-name-es" value="${qtEsc(s.name_es||'')}" placeholder="Ej. Limpieza profunda">
+    <label>Descripción en español (opcional)</label>
+    <input class="svc-desc-es" value="${qtEsc(s.description_es||'')}" placeholder="Ej. Cocina, baños y áreas comunes">
+    <label>Nombre en inglés (opcional, si falta usa el español)</label>
+    <input class="svc-name-en" value="${qtEsc(s.name_en||'')}" placeholder="Ej. Deep cleaning">
+    <label>Descripción en inglés (opcional)</label>
+    <input class="svc-desc-en" value="${qtEsc(s.description_en||'')}" placeholder="Ej. Kitchen, bathrooms and common areas">
     <label>Importe USD</label>
     <div class="svc-amt">
       <input class="svc-amount" inputmode="decimal" value="${s.amount!=null?s.amount:''}" placeholder="0.00">
@@ -168,19 +202,54 @@ function renderSvcRows(){
   $('svcList').innerHTML = svcRows.map((s,i)=>svcRowHtml(i,s)).join('');
   document.querySelectorAll('.svc-row').forEach(row=>{
     const i = +row.dataset.i;
-    row.querySelector('.svc-name').oninput = e => { svcRows[i].name = e.target.value; };
-    row.querySelector('.svc-desc').oninput = e => { svcRows[i].description = e.target.value; };
+    row.querySelector('.svc-name-es').oninput = e => { svcRows[i].name_es = e.target.value; };
+    row.querySelector('.svc-desc-es').oninput = e => { svcRows[i].description_es = e.target.value; };
+    row.querySelector('.svc-name-en').oninput = e => { svcRows[i].name_en = e.target.value; };
+    row.querySelector('.svc-desc-en').oninput = e => { svcRows[i].description_en = e.target.value; };
     row.querySelector('.svc-amount').oninput = e => { svcRows[i].amount = e.target.value; recalcTotal(); };
-    row.querySelector('.svc-del').onclick = () => { svcRows.splice(i,1); if(!svcRows.length) svcRows.push({name:'',description:'',amount:''}); renderSvcRows(); recalcTotal(); };
+    row.querySelector('.svc-del').onclick = () => { svcRows.splice(i,1); if(!svcRows.length) svcRows.push(blankService()); renderSvcRows(); recalcTotal(); };
   });
 }
+function blankService(){ return { name_es:'', description_es:'', name_en:'', description_en:'', amount:'' }; }
 function recalcTotal(){
   const total = svcRows.reduce((s,r)=>s+(parseFloat(String(r.amount).replace(/[$,\s]/g,''))||0),0);
   $('fTotal').textContent = qtMoney(total);
 }
-$('addSvcBtn').onclick = () => { svcRows.push({name:'',description:'',amount:''}); renderSvcRows(); };
+$('addSvcBtn').onclick = () => { svcRows.push(blankService()); renderSvcRows(); };
 
-function openForm(q){
+// ----- Planes (formulario) -----
+function blankPlan(){ return { name_es:'', name_en:'', period_es:'', period_en:'', price:'' }; }
+function planRowHtml(i, p){
+  return `<div class="plan-row" data-i="${i}">
+    <div class="grid2">
+      <div><label>Nombre (español)</label><input class="plan-name-es" value="${qtEsc(p.name_es||'')}" placeholder="Ej. Mantenimiento semanal"></div>
+      <div><label>Nombre (inglés, opcional)</label><input class="plan-name-en" value="${qtEsc(p.name_en||'')}" placeholder="Ej. Weekly Maintenance Cleaning"></div>
+    </div>
+    <div class="grid2">
+      <div><label>Periodo (español)</label><input class="plan-period-es" value="${qtEsc(p.period_es||'')}" placeholder="Ej. / semana"></div>
+      <div><label>Periodo (inglés, opcional)</label><input class="plan-period-en" value="${qtEsc(p.period_en||'')}" placeholder="Ej. / week"></div>
+    </div>
+    <label>Precio USD (vacío = no aparece en el PDF ni al firmar)</label>
+    <input class="plan-price" inputmode="decimal" value="${p.price!=null?p.price:''}" placeholder="0.00">
+    <button type="button" class="plan-del">Quitar plan</button>
+  </div>`;
+}
+function renderPlanRows(){
+  $('planList').innerHTML = planRows.map((p,i)=>planRowHtml(i,p)).join('');
+  document.querySelectorAll('.plan-row').forEach(row=>{
+    const i = +row.dataset.i;
+    row.querySelector('.plan-name-es').oninput = e => { planRows[i].name_es = e.target.value; };
+    row.querySelector('.plan-name-en').oninput = e => { planRows[i].name_en = e.target.value; };
+    row.querySelector('.plan-period-es').oninput = e => { planRows[i].period_es = e.target.value; };
+    row.querySelector('.plan-period-en').oninput = e => { planRows[i].period_en = e.target.value; };
+    row.querySelector('.plan-price').oninput = e => { planRows[i].price = e.target.value; };
+    row.querySelector('.plan-del').onclick = () => { planRows.splice(i,1); renderPlanRows(); };
+  });
+}
+$('addPlanBtn').onclick = () => { planRows.push(blankPlan()); renderPlanRows(); };
+
+// ----- Abrir formulario -----
+function openForm(q, template){
   editing = q || null;
   $('formTitle').textContent = q ? 'Editar cotización' : 'Nueva cotización';
   $('fLang').value = q ? q.language : 'es';
@@ -190,16 +259,23 @@ function openForm(q){
   $('fIssue').value = q ? q.issue_date : qtToday();
   $('fValid').value = q ? q.valid_until : qtPlus30($('fIssue').value);
   $('fServiceDate').value = q ? (q.service_date||'') : '';
+
   svcRows = q && Array.isArray(q.services) && q.services.length
-    ? q.services.map(s=>({name:s.name||'',description:s.description||'',amount:s.amount!=null?s.amount:''}))
-    : [{name:'',description:'',amount:''}];
-  renderSvcRows(); recalcTotal();
+    ? q.services.map(s=>({ name_es:s.name_es||'', description_es:s.description_es||'', name_en:s.name_en||'', description_en:s.description_en||'', amount:s.amount!=null?s.amount:'' }))
+    : [blankService()];
+
+  planRows = q && Array.isArray(q.plans) && q.plans.length
+    ? q.plans.map(p=>({ name_es:p.name_es||'', name_en:p.name_en||'', period_es:p.period_es||'', period_en:p.period_en||'', price:p.price!=null?p.price:'' }))
+    : (!q && template === 'plans'
+        ? QUOTE_CONFIG.defaultPlans.map(p=>({ name_es:p.name_es, name_en:p.name_en, period_es:p.period_es, period_en:p.period_en, price:'' }))
+        : []);
+
+  renderSvcRows(); renderPlanRows(); recalcTotal();
   $('formErr').textContent = '';
   $('formModal').classList.remove('hidden');
 }
 $('fIssue').addEventListener('change', ()=>{ if(!editing) $('fValid').value = qtPlus30($('fIssue').value); });
 function closeForm(){ $('formModal').classList.add('hidden'); }
-$('addBtn').onclick = () => openForm();
 $('cancelBtn').onclick = closeForm;
 
 $('saveBtn').onclick = async () => {
@@ -207,9 +283,12 @@ $('saveBtn').onclick = async () => {
   const client_name = $('fClient').value.trim();
   if(!client_name){ err.textContent='Escribe el nombre del cliente.'; return; }
   const services = svcRows
-    .map(r=>({ name:(r.name||'').trim(), description:(r.description||'').trim(), amount: Math.round((parseFloat(String(r.amount).replace(/[$,\s]/g,''))||0)*100)/100 }))
-    .filter(r=>r.name);
+    .map(r=>({ name_es:(r.name_es||'').trim(), description_es:(r.description_es||'').trim(), name_en:(r.name_en||'').trim(), description_en:(r.description_en||'').trim(), amount: Math.round((parseFloat(String(r.amount).replace(/[$,\s]/g,''))||0)*100)/100 }))
+    .filter(r=>r.name_es);
   if(!services.length){ err.textContent='Agrega al menos un servicio con nombre.'; return; }
+  const plans = planRows
+    .map(r=>({ name_es:(r.name_es||'').trim(), name_en:(r.name_en||'').trim(), period_es:(r.period_es||'').trim(), period_en:(r.period_en||'').trim(), price: r.price==='' || r.price==null ? null : Math.round((parseFloat(String(r.price).replace(/[$,\s]/g,''))||0)*100)/100 }))
+    .filter(r=>r.name_es);
   const lang = $('fLang').value;
   const total = qtTotal(services);
   const row = {
@@ -219,8 +298,8 @@ $('saveBtn').onclick = async () => {
     client_phone: $('fPhone').value.trim() || null,
     issue_date: $('fIssue').value || qtToday(),
     valid_until: $('fValid').value || qtPlus30($('fIssue').value),
-    service_date: $('fServiceDate').value.trim() || QT[lang].toBeScheduled,
-    services, total
+    service_date: $('fServiceDate').value.trim() || null,
+    services, plans, total
   };
   $('saveBtn').disabled = true; $('saveBtn').textContent = 'Guardando…';
   try{
@@ -238,14 +317,20 @@ $('saveBtn').onclick = async () => {
 
 // ----- Vista / impresión / firma -----
 function quoteLink(q){ return location.origin + location.pathname.replace(/[^/]*$/, '') + 'firmar.html?t=' + q.token; }
+function renderCurrentDoc(){
+  $('quoteDoc').innerHTML = qtRenderDoc(current, viewLang, { activeIndex: qtPlanChoiceIndex(current) });
+  $('vLang').textContent = viewLang === 'es' ? 'English' : 'Español';
+}
 
 function openView(id){
   current = quotes.find(q=>q.id===id); if(!current) return;
+  viewLang = current.language === 'en' ? 'en' : 'es';
   $('vMsg').innerHTML = '';
-  $('quoteDoc').innerHTML = qtRenderDoc(current);
+  renderCurrentDoc();
   $('appView').classList.add('hidden');
   $('viewScreen').classList.remove('hidden');
 }
+$('vLang').onclick = () => { viewLang = viewLang === 'es' ? 'en' : 'es'; renderCurrentDoc(); };
 $('vBack').onclick = () => { $('viewScreen').classList.add('hidden'); $('appView').classList.remove('hidden'); };
 $('vEdit').onclick = () => { $('viewScreen').classList.add('hidden'); $('appView').classList.remove('hidden'); openForm(current); };
 $('vPdf').onclick = () => window.print();
@@ -259,18 +344,23 @@ $('vDup').onclick = async () => {
   const row = {
     language: current.language, client_name: current.client_name, client_address: current.client_address,
     client_phone: current.client_phone, issue_date: qtToday(), valid_until: qtPlus30(qtToday()),
-    service_date: current.service_date, services: current.services, total: current.total,
+    service_date: current.service_date, services: current.services, plans: current.plans, total: current.total,
     created_by_name: myName()
   };
   const { data, error } = await sb.from('quotes').insert(row).select().single();
   if(error){ alert('No se pudo duplicar: '+error.message); return; }
   await load();
-  current = data; $('quoteDoc').innerHTML = qtRenderDoc(current);
+  current = data; renderCurrentDoc();
 };
 $('vSend').onclick = async () => {
+  const incomplete = (current.plans||[]).some(p => !qtPlanHasPrice(p) && (p.name_es||p.name_en));
+  if(incomplete){
+    $('vMsg').innerHTML = `<div class="err">Hay un plan de mantenimiento sin precio. Complétalo o quítalo antes de enviar.</div>`;
+    return;
+  }
   if(current.status === 'Borrador'){
     const { data, error } = await sb.from('quotes').update({ status:'Enviada' }).eq('id', current.id).select().single();
-    if(!error){ current = data; await load(); $('quoteDoc').innerHTML = qtRenderDoc(current); }
+    if(!error){ current = data; await load(); renderCurrentDoc(); }
   }
   const link = quoteLink(current);
   try{ await navigator.clipboard.writeText(link); $('vMsg').innerHTML = `<div class="ok">Enlace copiado: ${qtEsc(link)}</div>`; }

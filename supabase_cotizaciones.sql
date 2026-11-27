@@ -1,6 +1,7 @@
 -- P&A Cleaning Services LLC · Cotizaciones
 -- Pega TODO esto en Supabase > SQL Editor > New query > Run
--- No modifica la tabla expenses ni sus datos.
+-- No modifica la tabla expenses ni sus datos. Seguro de volver a correr
+-- (usa IF NOT EXISTS / CREATE OR REPLACE en todo).
 
 create sequence if not exists public.quotes_number_seq start 1;
 
@@ -14,10 +15,12 @@ create table if not exists public.quotes (
   client_phone text,
   issue_date date not null default current_date,
   valid_until date not null default (current_date + 30),
-  service_date text not null default 'Por acordar',
+  service_date text,
   services jsonb not null default '[]'::jsonb,
+  plans jsonb not null default '[]'::jsonb,
   total numeric(12,2) not null default 0 check (total >= 0),
   status text not null default 'Borrador' check (status in ('Borrador','Enviada','Firmada')),
+  plan_choice jsonb,
   signature_name text,
   signature_data text,
   signed_at timestamptz,
@@ -26,6 +29,12 @@ create table if not exists public.quotes (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Por si la tabla ya existía de una versión anterior sin estas columnas:
+alter table public.quotes add column if not exists plans jsonb not null default '[]'::jsonb;
+alter table public.quotes add column if not exists plan_choice jsonb;
+alter table public.quotes alter column service_date drop not null;
+alter table public.quotes alter column service_date drop default;
 
 alter table public.quotes enable row level security;
 
@@ -62,6 +71,7 @@ create trigger quotes_set_updated_at
 
 -- Devuelve UNA cotización por su token secreto, sin exponer la tabla completa.
 -- No incluye created_by ni created_by_name.
+drop function if exists public.get_quote_by_token(uuid);
 create or replace function public.get_quote_by_token(p_token uuid)
 returns table (
   id uuid,
@@ -74,8 +84,10 @@ returns table (
   valid_until date,
   service_date text,
   services jsonb,
+  plans jsonb,
   total numeric,
   status text,
+  plan_choice jsonb,
   signature_name text,
   signed_at timestamptz
 )
@@ -85,8 +97,8 @@ set search_path = public
 stable
 as $$
   select q.id, q.number, q.language, q.client_name, q.client_address, q.client_phone,
-         q.issue_date, q.valid_until, q.service_date, q.services, q.total,
-         q.status, q.signature_name, q.signed_at
+         q.issue_date, q.valid_until, q.service_date, q.services, q.plans, q.total,
+         q.status, q.plan_choice, q.signature_name, q.signed_at
   from public.quotes q
   where q.token = p_token;
 $$;
@@ -94,9 +106,13 @@ $$;
 revoke all on function public.get_quote_by_token(uuid) from public;
 grant execute on function public.get_quote_by_token(uuid) to anon, authenticated;
 
--- Firma la cotización indicada por su token. Solo funciona una vez
--- (si ya estaba Firmada, no hace nada y devuelve false).
-create or replace function public.sign_quote(p_token uuid, p_name text, p_signature text)
+-- Firma la cotización indicada por su token, con el plan de mantenimiento elegido
+-- (o null si no elige ninguno). Solo funciona una vez (si ya estaba Firmada, no hace
+-- nada y devuelve false). Si p_plan_choice no es exactamente uno de los planes
+-- guardados en esa cotización, se ignora (queda null).
+drop function if exists public.sign_quote(uuid, text, text);
+drop function if exists public.sign_quote(uuid, text, text, jsonb);
+create or replace function public.sign_quote(p_token uuid, p_name text, p_signature text, p_plan_choice jsonb default null)
 returns boolean
 language plpgsql
 security definer
@@ -109,17 +125,22 @@ begin
     return false;
   end if;
 
-  update public.quotes
+  update public.quotes q
   set signature_name = btrim(p_name),
       signature_data = p_signature,
       signed_at = now(),
-      status = 'Firmada'
-  where token = p_token and status <> 'Firmada';
+      status = 'Firmada',
+      plan_choice = case
+        when p_plan_choice is null then null
+        when exists (select 1 from jsonb_array_elements(q.plans) e where e = p_plan_choice) then p_plan_choice
+        else null
+      end
+  where q.token = p_token and q.status <> 'Firmada';
 
   get diagnostics affected = row_count;
   return affected > 0;
 end;
 $$;
 
-revoke all on function public.sign_quote(uuid, text, text) from public;
-grant execute on function public.sign_quote(uuid, text, text) to anon, authenticated;
+revoke all on function public.sign_quote(uuid, text, text, jsonb) from public;
+grant execute on function public.sign_quote(uuid, text, text, jsonb) to anon, authenticated;

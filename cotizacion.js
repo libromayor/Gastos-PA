@@ -10,6 +10,13 @@ const QUOTE_CONFIG = {
     es: 'Zelle, efectivo o cheque a nombre de P&A Cleaning Services LLC. Pago al completar el servicio.',
     en: 'Zelle, cash or check payable to P&A Cleaning Services LLC. Payment due upon completion of service.'
   },
+  // Planes de mantenimiento por defecto para el modelo "Con planes de mantenimiento"
+  // (sin precio: cada cotización pone su propio precio).
+  defaultPlans: [
+    { name_es: 'Mantenimiento semanal', name_en: 'Weekly Maintenance Cleaning', period_es: '/ semana', period_en: '/ week', price: null },
+    { name_es: 'Mantenimiento quincenal', name_en: 'Biweekly Maintenance Cleaning', period_es: '/ cada 2 semanas', period_en: '/ every 2 weeks', price: null },
+    { name_es: 'Mantenimiento mensual', name_en: 'Monthly Maintenance Cleaning', period_es: '/ mes', period_en: '/ month', price: null }
+  ],
   notesList: {
     es: [
       'Esta cotización tiene una vigencia de 30 días desde la fecha de emisión.',
@@ -34,15 +41,38 @@ const QT = {
     title: 'Cotización', preparedFor: 'PREPARADA PARA', service: 'SERVICIO', amount: 'IMPORTE',
     totalDue: 'Total a pagar', notes: 'NOTAS', acceptedBy: 'Aceptado por el cliente', date: 'fecha',
     toBeScheduled: 'Por acordar', issueDate: 'Fecha', validUntil: 'Válida hasta', serviceDate: 'Fecha del servicio',
+    plansHeader: 'PLAN DE MANTENIMIENTO · MARQUE LA OPCIÓN QUE DESEA',
     statusLabel: { Borrador: 'Borrador', Enviada: 'Enviada', Firmada: 'Firmada' }
   },
   en: {
     title: 'Quote', preparedFor: 'PREPARED FOR', service: 'SERVICE', amount: 'AMOUNT',
     totalDue: 'Total due', notes: 'NOTES', acceptedBy: 'Accepted by client', date: 'date',
     toBeScheduled: 'To be scheduled', issueDate: 'Date', validUntil: 'Valid until', serviceDate: 'Service date',
+    plansHeader: 'MAINTENANCE PLAN · CHECK YOUR PREFERRED OPTION',
     statusLabel: { Borrador: 'Draft', Enviada: 'Sent', Firmada: 'Signed' }
   }
 };
+
+// Texto bilingüe en un objeto {campo_es, campo_en}: si falta el inglés, usa el español.
+function qtBi(obj, field, lang){
+  const es = obj && obj[field + '_es'] || '';
+  const en = obj && obj[field + '_en'] || '';
+  return lang === 'en' ? (en || es) : es;
+}
+// service_date: null/vacío => "Por acordar"/"To be scheduled"; fecha ISO => formateada; texto libre => tal cual.
+function qtServiceDateText(serviceDate, lang){
+  if(!serviceDate || !serviceDate.trim()) return QT[lang].toBeScheduled;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(serviceDate)) return qtFmtDate(serviceDate, lang);
+  return serviceDate;
+}
+function qtSamePlan(a, b){ return JSON.stringify(a) === JSON.stringify(b); }
+// Un plan sin precio no se muestra en el PDF ni en firmar.html.
+function qtPlanHasPrice(p){ return p && p.price != null && p.price !== '' && isFinite(Number(p.price)); }
+// Índice del plan elegido (plan_choice) dentro de q.plans, o -1 si no hay.
+function qtPlanChoiceIndex(q){
+  if(!q || !q.plan_choice || !Array.isArray(q.plans)) return -1;
+  return q.plans.findIndex(p => qtSamePlan(p, q.plan_choice));
+}
 
 function qtClient(){ return supabase.createClient(QUOTE_CONFIG.SUPABASE_URL, QUOTE_CONFIG.SUPABASE_ANON_KEY); }
 function qtEsc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -58,20 +88,39 @@ function qtFmtDate(d, lang){
 function qtTotal(services){ return (services||[]).reduce((s,x)=>s+(Number(x.amount)||0),0); }
 
 // Construye el HTML de la cotización lista para pantalla/impresión.
+// lang: 'es' o 'en' (independiente del idioma por defecto guardado en q.language).
 // opts.signatureSlot: HTML a insertar en el lugar de la firma (línea en blanco, imagen firmada, o un pad para firmar).
-function qtRenderDoc(q, opts){
+// opts.activeIndex: índice del plan marcado (elegido) en q.plans, o -1/undefined si ninguno.
+// opts.interactivePlans: si es true, las filas de plan llevan data-plan-index para poder enlazarles clic.
+function qtRenderDoc(q, lang, opts){
   opts = opts || {};
-  const lang = q.language === 'en' ? 'en' : 'es';
+  lang = lang === 'en' ? 'en' : 'es';
   const t = QT[lang];
   const services = Array.isArray(q.services) ? q.services : [];
+  const plans = Array.isArray(q.plans) ? q.plans : [];
   const total = q.total != null ? Number(q.total) : qtTotal(services);
-  const serviceDate = q.service_date && q.service_date.trim() ? q.service_date : t.toBeScheduled;
+  const serviceDate = qtServiceDateText(q.service_date, lang);
+  const activeIndex = opts.activeIndex != null ? opts.activeIndex : -1;
 
-  const rows = services.map(s => `
+  const rows = services.map(s => {
+    const name = qtBi(s,'name',lang), desc = qtBi(s,'description',lang);
+    return `
     <tr>
-      <td><b>${qtEsc(s.name||'')}</b>${s.description ? `<div class="qd-desc">${qtEsc(s.description)}</div>` : ''}</td>
+      <td><b>${qtEsc(name)}</b>${desc ? `<div class="qd-desc">${qtEsc(desc)}</div>` : ''}</td>
       <td>${qtMoney(s.amount)}</td>
-    </tr>`).join('') || `<tr><td colspan="2" style="color:#94a3b8">—</td></tr>`;
+    </tr>`;
+  }).join('') || `<tr><td colspan="2" style="color:#94a3b8">—</td></tr>`;
+
+  const plansBlock = !plans.some(qtPlanHasPrice) ? '' : `
+    <div class="qd-plans">
+      <div class="qd-notes-label">${t.plansHeader}</div>
+      ${plans.map((p,i) => !qtPlanHasPrice(p) ? '' : `
+        <div class="qd-plan-row"${opts.interactivePlans ? ` data-plan-index="${i}"` : ''}>
+          <span class="qd-checkbox${i===activeIndex?' checked':''}"></span>
+          <span class="qd-plan-name">${qtEsc(qtBi(p,'name',lang))}</span>
+          <span class="qd-plan-price">${qtMoney(p.price)} ${qtEsc(qtBi(p,'period',lang))}</span>
+        </div>`).join('')}
+    </div>`;
 
   const notes = QUOTE_CONFIG.notesList[lang].map(n => `<li>${qtEsc(n)}</li>`).join('');
 
@@ -110,6 +159,7 @@ function qtRenderDoc(q, opts){
     </table>
     <div class="qd-total"><span>${t.totalDue}</span><b>${qtMoney(total)} USD</b></div>
     <div class="qd-payment">${qtEsc(QUOTE_CONFIG.payment[lang])}</div>
+    ${plansBlock}
     <div class="qd-notes">
       <div class="qd-notes-label">${t.notes}</div>
       <ul>${notes}</ul>
