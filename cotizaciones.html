@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14316f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Cotizaciones · P&A Cleaning Services</title>
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="cotizacion.css">
+</head>
+<body>
+
+<!-- LOGIN -->
+<div id="loginView" class="hidden">
+  <div class="center">
+    <img src="logo.png" alt="P&amp;A Cleaning Services">
+    <h1 style="margin:10px 0 2px;font-size:18px">Cotizaciones</h1>
+    <p style="color:var(--mut);margin:0 0 18px">Clean Spaces, Happy Places</p>
+    <div class="card" style="text-align:left">
+      <label style="margin-top:0">Correo</label>
+      <input id="email" type="email" autocomplete="username" inputmode="email">
+      <label>Contraseña</label>
+      <input id="password" type="password" autocomplete="current-password">
+      <div id="loginErr" class="err"></div>
+      <button id="loginBtn" class="btn" style="margin-top:14px">Entrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- LISTA -->
+<div id="appView" class="hidden">
+  <header>
+    <img src="logo.png" alt="P&amp;A">
+    <div><h1>Cotizaciones</h1><small id="who"></small></div>
+    <div class="actions">
+      <a class="btn-h" href="index.html">Gastos</a>
+      <button id="logoutBtn">Salir</button>
+    </div>
+  </header>
+  <main>
+    <div class="card" id="listCard" style="padding:4px 16px"></div>
+    <div style="height:80px"></div>
+  </main>
+  <button id="addBtn" class="btn fab">+ Nueva cotización</button>
+</div>
+
+<!-- FORMULARIO -->
+<div id="formModal" class="modal hidden">
+  <div class="sheet">
+    <h2 id="formTitle">Nueva cotización</h2>
+    <label>Idioma de la cotización</label>
+    <select id="fLang"><option value="es">Español</option><option value="en">English</option></select>
+    <label>Cliente</label>
+    <input id="fClient" type="text" placeholder="Nombre del cliente">
+    <label>Dirección (opcional)</label>
+    <input id="fAddress" type="text" placeholder="Dirección del servicio">
+    <label>Teléfono (opcional)</label>
+    <input id="fPhone" type="text" placeholder="Teléfono del cliente">
+    <div class="row">
+      <div style="flex:1"><label>Fecha de emisión</label><input id="fIssue" type="date"></div>
+      <div style="flex:1"><label>Válida hasta</label><input id="fValid" type="date"></div>
+    </div>
+    <label>Fecha del servicio</label>
+    <input id="fServiceDate" type="text" placeholder="Por acordar">
+
+    <label style="margin-top:18px">Servicios</label>
+    <div id="svcList"></div>
+    <button type="button" id="addSvcBtn" class="btn sec addsvc">+ Agregar servicio</button>
+
+    <div class="total-line"><span>Total</span><span id="fTotal">$0.00</span></div>
+
+    <div id="formErr" class="err"></div>
+    <div class="row" style="margin-top:14px">
+      <button id="cancelBtn" class="btn sec">Cancelar</button>
+      <button id="saveBtn" class="btn">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- VISTA / IMPRESIÓN -->
+<div id="viewScreen" class="hidden" style="position:fixed;inset:0;background:var(--bg);overflow:auto;z-index:8">
+  <div class="quote-toolbar no-print">
+    <button id="vBack" class="btn sec sm">← Volver</button>
+    <button id="vEdit" class="btn sec sm">Editar</button>
+    <button id="vDup" class="btn sec sm">Duplicar</button>
+    <button id="vSend" class="btn sec sm">Enviar para firmar</button>
+    <button id="vPdf" class="btn sm">Descargar PDF</button>
+    <button id="vDel" class="btn del sm">Eliminar</button>
+  </div>
+  <div id="vMsg" class="no-print" style="max-width:720px;margin:0 auto;padding:0 16px"></div>
+  <div class="quote-wrap">
+    <div class="quote-doc" id="quoteDoc"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="cotizacion.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let sb, user, quotes = [], current = null, editing = null, svcRows = [];
+
+async function init(){
+  sb = qtClient();
+  const { data } = await sb.auth.getSession();
+  if(data.session){ user = data.session.user; await enterApp(); } else show('loginView');
+  sb.auth.onAuthStateChange((ev)=>{ if(ev==='SIGNED_OUT'){ user=null; show('loginView'); } });
+}
+
+function show(id){ ['loginView','appView'].forEach(v=>$(v).classList.toggle('hidden',v!==id)); $('viewScreen').classList.add('hidden'); }
+
+$('loginBtn').onclick = async () => {
+  $('loginErr').textContent=''; $('loginBtn').disabled=true;
+  const { data, error } = await sb.auth.signInWithPassword({ email:$('email').value.trim(), password:$('password').value });
+  $('loginBtn').disabled=false;
+  if(error){ $('loginErr').textContent='Correo o contraseña incorrectos.'; return; }
+  user = data.user; await enterApp();
+};
+$('password').addEventListener('keydown',e=>{ if(e.key==='Enter') $('loginBtn').click(); });
+$('logoutBtn').onclick = () => sb.auth.signOut();
+
+function myName(){ return (user?.user_metadata?.name) || (user?.email||'').split('@')[0]; }
+
+async function enterApp(){
+  show('appView');
+  $('who').textContent = 'Sesión: ' + myName();
+  await load();
+}
+
+async function load(){
+  $('listCard').innerHTML = '<div class="empty">Cargando…</div>';
+  const { data, error } = await sb.from('quotes').select('*').order('created_at',{ascending:false});
+  if(error){ $('listCard').innerHTML = `<div class="empty">No se pudo cargar: ${qtEsc(error.message)}</div>`; return; }
+  quotes = data || [];
+  render();
+}
+
+function render(){
+  if(!quotes.length){ $('listCard').innerHTML = '<div class="empty">Aún no hay cotizaciones.<br>Toca “Nueva cotización”.</div>'; return; }
+  $('listCard').innerHTML = quotes.map(q => `
+    <div class="item" data-id="${q.id}">
+      <div class="t">
+        <div class="v">${qtEsc(qtLabel(q.number))} · ${qtEsc(q.client_name)}</div>
+        <div class="m">${qtFmtDate(q.issue_date,'es')}</div>
+        <span class="badge ${q.status}">${QT.es.statusLabel[q.status]}</span>
+      </div>
+      <div class="a">${qtMoney(q.total)}</div>
+    </div>`).join('');
+  document.querySelectorAll('.item').forEach(el=>el.onclick=()=>openView(el.dataset.id));
+}
+
+// ----- Formulario -----
+function svcRowHtml(i, s){
+  return `<div class="svc-row" data-i="${i}">
+    <label>Servicio</label>
+    <input class="svc-name" value="${qtEsc(s.name||'')}" placeholder="Ej. Limpieza profunda">
+    <label>Descripción (opcional)</label>
+    <input class="svc-desc" value="${qtEsc(s.description||'')}" placeholder="Ej. Cocina, baños y áreas comunes">
+    <label>Importe USD</label>
+    <div class="svc-amt">
+      <input class="svc-amount" inputmode="decimal" value="${s.amount!=null?s.amount:''}" placeholder="0.00">
+      <button type="button" class="svc-del">Quitar</button>
+    </div>
+  </div>`;
+}
+function renderSvcRows(){
+  $('svcList').innerHTML = svcRows.map((s,i)=>svcRowHtml(i,s)).join('');
+  document.querySelectorAll('.svc-row').forEach(row=>{
+    const i = +row.dataset.i;
+    row.querySelector('.svc-name').oninput = e => { svcRows[i].name = e.target.value; };
+    row.querySelector('.svc-desc').oninput = e => { svcRows[i].description = e.target.value; };
+    row.querySelector('.svc-amount').oninput = e => { svcRows[i].amount = e.target.value; recalcTotal(); };
+    row.querySelector('.svc-del').onclick = () => { svcRows.splice(i,1); if(!svcRows.length) svcRows.push({name:'',description:'',amount:''}); renderSvcRows(); recalcTotal(); };
+  });
+}
+function recalcTotal(){
+  const total = svcRows.reduce((s,r)=>s+(parseFloat(String(r.amount).replace(/[$,\s]/g,''))||0),0);
+  $('fTotal').textContent = qtMoney(total);
+}
+$('addSvcBtn').onclick = () => { svcRows.push({name:'',description:'',amount:''}); renderSvcRows(); };
+
+function openForm(q){
+  editing = q || null;
+  $('formTitle').textContent = q ? 'Editar cotización' : 'Nueva cotización';
+  $('fLang').value = q ? q.language : 'es';
+  $('fClient').value = q ? q.client_name : '';
+  $('fAddress').value = q ? (q.client_address||'') : '';
+  $('fPhone').value = q ? (q.client_phone||'') : '';
+  $('fIssue').value = q ? q.issue_date : qtToday();
+  $('fValid').value = q ? q.valid_until : qtPlus30($('fIssue').value);
+  $('fServiceDate').value = q ? (q.service_date||'') : '';
+  svcRows = q && Array.isArray(q.services) && q.services.length
+    ? q.services.map(s=>({name:s.name||'',description:s.description||'',amount:s.amount!=null?s.amount:''}))
+    : [{name:'',description:'',amount:''}];
+  renderSvcRows(); recalcTotal();
+  $('formErr').textContent = '';
+  $('formModal').classList.remove('hidden');
+}
+$('fIssue').addEventListener('change', ()=>{ if(!editing) $('fValid').value = qtPlus30($('fIssue').value); });
+function closeForm(){ $('formModal').classList.add('hidden'); }
+$('addBtn').onclick = () => openForm();
+$('cancelBtn').onclick = closeForm;
+
+$('saveBtn').onclick = async () => {
+  const err = $('formErr'); err.textContent='';
+  const client_name = $('fClient').value.trim();
+  if(!client_name){ err.textContent='Escribe el nombre del cliente.'; return; }
+  const services = svcRows
+    .map(r=>({ name:(r.name||'').trim(), description:(r.description||'').trim(), amount: Math.round((parseFloat(String(r.amount).replace(/[$,\s]/g,''))||0)*100)/100 }))
+    .filter(r=>r.name);
+  if(!services.length){ err.textContent='Agrega al menos un servicio con nombre.'; return; }
+  const lang = $('fLang').value;
+  const total = qtTotal(services);
+  const row = {
+    language: lang,
+    client_name,
+    client_address: $('fAddress').value.trim() || null,
+    client_phone: $('fPhone').value.trim() || null,
+    issue_date: $('fIssue').value || qtToday(),
+    valid_until: $('fValid').value || qtPlus30($('fIssue').value),
+    service_date: $('fServiceDate').value.trim() || QT[lang].toBeScheduled,
+    services, total
+  };
+  $('saveBtn').disabled = true; $('saveBtn').textContent = 'Guardando…';
+  try{
+    if(editing){
+      const { error } = await sb.from('quotes').update(row).eq('id', editing.id);
+      if(error) throw error;
+    } else {
+      const { error } = await sb.from('quotes').insert({ ...row, created_by_name: myName() });
+      if(error) throw error;
+    }
+    closeForm(); await load();
+  }catch(e){ err.textContent = 'No se pudo guardar: ' + (e.message||e); }
+  $('saveBtn').disabled=false; $('saveBtn').textContent='Guardar';
+};
+
+// ----- Vista / impresión / firma -----
+function quoteLink(q){ return location.origin + location.pathname.replace(/[^/]*$/, '') + 'firmar.html?t=' + q.token; }
+
+function openView(id){
+  current = quotes.find(q=>q.id===id); if(!current) return;
+  $('vMsg').innerHTML = '';
+  $('quoteDoc').innerHTML = qtRenderDoc(current);
+  $('appView').classList.add('hidden');
+  $('viewScreen').classList.remove('hidden');
+}
+$('vBack').onclick = () => { $('viewScreen').classList.add('hidden'); $('appView').classList.remove('hidden'); };
+$('vEdit').onclick = () => { $('viewScreen').classList.add('hidden'); $('appView').classList.remove('hidden'); openForm(current); };
+$('vPdf').onclick = () => window.print();
+$('vDel').onclick = async () => {
+  if(!confirm('¿Eliminar esta cotización? No se puede deshacer.')) return;
+  const { error } = await sb.from('quotes').delete().eq('id', current.id);
+  if(error){ alert('No se pudo eliminar: '+error.message); return; }
+  $('viewScreen').classList.add('hidden'); $('appView').classList.remove('hidden'); await load();
+};
+$('vDup').onclick = async () => {
+  const row = {
+    language: current.language, client_name: current.client_name, client_address: current.client_address,
+    client_phone: current.client_phone, issue_date: qtToday(), valid_until: qtPlus30(qtToday()),
+    service_date: current.service_date, services: current.services, total: current.total,
+    created_by_name: myName()
+  };
+  const { data, error } = await sb.from('quotes').insert(row).select().single();
+  if(error){ alert('No se pudo duplicar: '+error.message); return; }
+  await load();
+  current = data; $('quoteDoc').innerHTML = qtRenderDoc(current);
+};
+$('vSend').onclick = async () => {
+  if(current.status === 'Borrador'){
+    const { data, error } = await sb.from('quotes').update({ status:'Enviada' }).eq('id', current.id).select().single();
+    if(!error){ current = data; await load(); $('quoteDoc').innerHTML = qtRenderDoc(current); }
+  }
+  const link = quoteLink(current);
+  try{ await navigator.clipboard.writeText(link); $('vMsg').innerHTML = `<div class="ok">Enlace copiado: ${qtEsc(link)}</div>`; }
+  catch(_){ $('vMsg').innerHTML = `<div class="ok">Copia este enlace: ${qtEsc(link)}</div>`; }
+};
+
+init();
+</script>
+</body>
+</html>

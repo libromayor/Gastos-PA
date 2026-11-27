@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14316f">
+<title>Firmar cotización · P&A Cleaning Services</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="cotizacion.css">
+</head>
+<body>
+
+<div id="loadingView" class="center">
+  <img src="logo.png" alt="P&amp;A Cleaning Services">
+  <p style="color:var(--mut)">Cargando cotización…</p>
+</div>
+
+<div id="errorView" class="center hidden">
+  <img src="logo.png" alt="P&amp;A Cleaning Services">
+  <p id="errorMsg" style="color:var(--mut);margin-top:12px">Este enlace no es válido o la cotización ya no existe.</p>
+</div>
+
+<div id="docView" class="hidden">
+  <div class="quote-wrap">
+    <div class="quote-doc" id="quoteDoc"></div>
+
+    <div id="signBox" class="card no-print" style="margin-top:16px">
+      <h2 style="margin-top:0;font-size:16px" id="signTitle">Firmar y aceptar esta cotización</h2>
+      <label>Nombre completo</label>
+      <input id="sName" type="text" placeholder="Tu nombre">
+      <label>Firma (dibuja con el dedo o el mouse)</label>
+      <div class="sigpad-wrap"><canvas id="sigpad"></canvas></div>
+      <button type="button" id="sigClear" class="btn sec sm" style="width:auto;margin-top:8px">Borrar firma</button>
+      <label class="row" style="align-items:flex-start;margin-top:14px">
+        <input id="sAccept" type="checkbox" style="width:auto;margin-top:2px">
+        <span id="acceptLabel" style="font-size:13px;color:var(--ink)">Acepto los términos de esta cotización.</span>
+      </label>
+      <div id="signErr" class="err"></div>
+      <button id="signBtn" class="btn" style="margin-top:14px">Firmar y enviar</button>
+    </div>
+
+    <div id="doneBox" class="card hidden" style="margin-top:16px;text-align:center">
+      <div id="doneMsg" class="ok" style="font-size:15px"></div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="cotizacion.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let sb, quote, pad;
+
+function showOnly(id){ ['loadingView','errorView','docView'].forEach(v=>$(v).classList.toggle('hidden', v!==id)); }
+
+async function init(){
+  sb = qtClient();
+  const token = new URLSearchParams(location.search).get('t');
+  if(!token){ showOnly('errorView'); return; }
+  const { data, error } = await sb.rpc('get_quote_by_token', { p_token: token });
+  const row = Array.isArray(data) ? data[0] : data;
+  if(error || !row){ showOnly('errorView'); return; }
+  quote = row;
+  renderQuote();
+  showOnly('docView');
+}
+
+function renderQuote(){
+  const lang = quote.language === 'en' ? 'en' : 'es';
+  const t = QT[lang];
+  const alreadySigned = quote.status === 'Firmada';
+  $('quoteDoc').innerHTML = qtRenderDoc(quote, {
+    signatureSlot: alreadySigned
+      ? `<div class="qd-sig-box"><img src="${qtEsc(quote.signature_data||'')}" alt="Firma"></div><div class="qd-sig-name">${qtEsc(quote.signature_name||'')}</div>`
+      : `<div class="qd-sig-line"></div>`
+  });
+  $('signTitle').textContent = lang==='en' ? 'Sign and accept this quote' : 'Firmar y aceptar esta cotización';
+  $('acceptLabel').textContent = lang==='en' ? 'I accept the terms of this quote.' : 'Acepto los términos de esta cotización.';
+  $('signBtn').textContent = lang==='en' ? 'Sign and send' : 'Firmar y enviar';
+  $('sigClear').textContent = lang==='en' ? 'Clear signature' : 'Borrar firma';
+  $('sName').placeholder = lang==='en' ? 'Your name' : 'Tu nombre';
+
+  if(alreadySigned){
+    $('signBox').classList.add('hidden');
+    $('doneBox').classList.remove('hidden');
+    $('doneMsg').textContent = lang==='en'
+      ? `This quote was already signed by ${quote.signature_name || ''} on ${qtFmtDate(String(quote.signed_at||'').slice(0,10), lang)}.`
+      : `Esta cotización ya fue firmada por ${quote.signature_name || ''} el ${qtFmtDate(String(quote.signed_at||'').slice(0,10), lang)}.`;
+  } else {
+    $('signBox').classList.remove('hidden');
+    $('doneBox').classList.add('hidden');
+    pad = qtSignaturePad($('sigpad'));
+  }
+}
+$('sigClear').onclick = () => pad && pad.clear();
+
+$('signBtn').onclick = async () => {
+  const lang = quote.language === 'en' ? 'en' : 'es';
+  const err = $('signErr'); err.textContent = '';
+  const name = $('sName').value.trim();
+  if(!name){ err.textContent = lang==='en' ? 'Write your full name.' : 'Escribe tu nombre completo.'; return; }
+  if(!pad || pad.isEmpty()){ err.textContent = lang==='en' ? 'Draw your signature above.' : 'Dibuja tu firma arriba.'; return; }
+  if(!$('sAccept').checked){ err.textContent = lang==='en' ? 'You must accept the terms.' : 'Debes aceptar los términos.'; return; }
+
+  $('signBtn').disabled = true; $('signBtn').textContent = lang==='en' ? 'Sending…' : 'Enviando…';
+  const token = new URLSearchParams(location.search).get('t');
+  const { data: ok, error } = await sb.rpc('sign_quote', { p_token: token, p_name: name, p_signature: pad.toDataURL() });
+  if(error || !ok){
+    err.textContent = lang==='en'
+      ? 'This quote could not be signed (it may already be signed). Reloading…'
+      : 'No se pudo firmar (puede que ya esté firmada). Recargando…';
+    const { data } = await sb.rpc('get_quote_by_token', { p_token: token });
+    const row = Array.isArray(data) ? data[0] : data;
+    if(row){ quote = row; renderQuote(); }
+    $('signBtn').disabled = false; $('signBtn').textContent = lang==='en' ? 'Sign and send' : 'Firmar y enviar';
+    return;
+  }
+  const { data } = await sb.rpc('get_quote_by_token', { p_token: token });
+  const row = Array.isArray(data) ? data[0] : data;
+  if(row){ quote = row; renderQuote(); }
+};
+
+init();
+</script>
+</body>
+</html>
