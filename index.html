@@ -35,7 +35,7 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
 .btn:disabled{opacity:.6}
 .fab{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);width:auto;padding:14px 20px;border-radius:999px;box-shadow:0 4px 14px rgba(20,49,111,.45);z-index:5}
 .item{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
-.item:last-child{border-bottom:0}
+.item:last-of-type{border-bottom:0}
 .thumb{width:52px;height:52px;border-radius:10px;background:var(--brand-l);object-fit:cover;flex:none;display:flex;align-items:center;justify-content:center;font-size:22px}
 .item .t{flex:1;min-width:0}
 .item .v{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -135,7 +135,16 @@ label{display:block;font-size:13px;color:var(--mut);margin:12px 0 4px}
     <div id="dAmt" style="font-size:30px;font-weight:700;margin:8px 0"></div>
     <div id="dNote" style="margin-bottom:8px"></div>
     <div id="dReceipt"></div>
-    <div class="row" style="margin-top:16px">
+    <button id="dLess" class="btn sec" style="margin-top:16px">➖ Rebajar un monto</button>
+    <div id="lessBox" class="hidden">
+      <label>Monto a rebajar (USD)</label>
+      <input id="lAmount" type="text" inputmode="decimal" placeholder="0.00">
+      <label>Motivo (opcional)</label>
+      <input id="lReason" type="text" placeholder="Ej. devolución en Home Depot">
+      <div id="lessErr" class="err"></div>
+      <button id="lessSave" class="btn" style="margin-top:10px">Restar del total</button>
+    </div>
+    <div class="row" style="margin-top:8px">
       <button id="dDel" class="btn del">Eliminar</button>
       <button id="dEdit" class="btn sec">Editar</button>
     </div>
@@ -239,7 +248,7 @@ function render(){
     const u = urls[e.receipt_path];
     const th = u ? `<img class="thumb" src="${esc(u)}" alt="">` : `<div class="thumb">${e.receipt_path?'📄':'🧾'}</div>`;
     return `<div class="item" data-id="${e.id}">${th}<div class="t"><div class="v">${esc(e.vendor)}</div><div class="m">${esc(fmtDate(e.expense_date))} · ${esc(e.category)}${e.created_by_name?' · '+esc(e.created_by_name):''}${e.receipt_path?'':' · Sin factura'}</div>${e.note?`<div class="m n">${esc(e.note)}</div>`:''}</div><div class="a">${money(e.amount)}</div></div>`;
-  }).join('');
+  }).join('') + '<div class="m" style="text-align:center;color:var(--mut);font-size:12px;padding:10px 0">Toca un gasto para editarlo, rebajarlo o eliminarlo.</div>';
   document.querySelectorAll('.item').forEach(el=>el.onclick=()=>openDetail(el.dataset.id));
 }
 $('monthSel').onchange = render;
@@ -326,12 +335,34 @@ function openDetail(id){
       if(data) window.open(data.signedUrl,'_blank');
     };
   }
+  $('lessBox').classList.add('hidden');
+  $('dLess').classList.toggle('hidden', !(Number(current.amount)>0));
+  $('lAmount').value = ''; $('lReason').value = ''; $('lessErr').textContent = '';
   $('detailModal').classList.remove('hidden');
 }
+// ----- Rebaja: resta una parte del gasto y deja constancia en la nota -----
+$('dLess').onclick = () => { $('lessBox').classList.toggle('hidden'); if(!$('lessBox').classList.contains('hidden')) $('lAmount').focus(); };
+$('lessSave').onclick = async () => {
+  const err = $('lessErr'); err.textContent='';
+  const less = Math.round(parseFloat($('lAmount').value.replace(/[$,\s]/g,''))*100);
+  const before = Math.round(Number(current.amount)*100);
+  if(!isFinite(less) || less<=0){ err.textContent='Escribe cuánto quieres rebajar.'; return; }
+  if(less>before){ err.textContent='No puedes rebajar más de ' + money(before/100) + '.'; return; }
+  const reason = $('lReason').value.trim();
+  const line = `Rebaja de ${money(less/100)} (antes ${money(before/100)}) · ${fmtDate(todayStr())} · ${myName()}` + (reason ? `: ${reason}` : '');
+  const note = current.note ? current.note + '\n' + line : line;
+  $('lessSave').disabled = true;
+  // .eq('amount') evita pisar un cambio que otra persona haya hecho mientras tanto
+  const { data, error } = await sb.from('expenses').update({ amount:(before-less)/100, note }).eq('id',current.id).eq('amount',current.amount).select();
+  $('lessSave').disabled = false;
+  if(error){ err.textContent='No se pudo rebajar: ' + error.message; return; }
+  if(!data || !data.length){ err.textContent='Este gasto cambió mientras lo veías. Ciérralo y vuelve a abrirlo.'; await load(); return; }
+  $('detailModal').classList.add('hidden'); await load();
+};
 $('dClose').onclick = () => $('detailModal').classList.add('hidden');
 $('dEdit').onclick = () => { $('detailModal').classList.add('hidden'); openForm(current); };
 $('dDel').onclick = async () => {
-  if(!confirm('¿Eliminar esta factura? No se puede deshacer.')) return;
+  if(!confirm(`¿Eliminar este gasto de ${money(current.amount)}? Se restará del total y no se puede deshacer.`)) return;
   if(current.receipt_path) await sb.storage.from('receipts').remove([current.receipt_path]);
   const { error } = await sb.from('expenses').delete().eq('id',current.id);
   if(error){ alert('No se pudo eliminar: '+error.message); return; }
